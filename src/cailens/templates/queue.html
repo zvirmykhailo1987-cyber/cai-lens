@@ -3,7 +3,7 @@
 {% block content %}
 <p class="eyebrow">Coda del liquidatore</p>
 <h1>Prima le pratiche con il termine più vicino</h1>
-<p class="lead">Ogni riga dice perché la pratica è in coda. Quelle «automatiche» hanno i dati pronti: nessun campo da ricontrollare, nessuna incoerenza.</p>
+<p class="lead">«Da rivedere» vuol dire che il sistema non è sicuro di qualche campo e chiede il tuo controllo. «Automatica» significa dati pronti: nessun campo da ricontrollare, nessuna incoerenza. Il colore del termine segnala l'urgenza reale: rosso solo quando scade entro due giorni o è già scaduto.</p>
 <nav class="filters" aria-label="Filtra per motivo">
   <a href="/coda" {% if not filtro %}aria-current="true"{% endif %}>Tutte <b>{{ total }}</b></a>
   {% for k, n in kinds %}<a href="/coda?filtro={{ k | urlencode }}" {% if filtro == k %}aria-current="true"{% endif %}>{{ k }} <b>{{ n }}</b></a>{% endfor %}
@@ -14,7 +14,7 @@
   <thead><tr><th>Pratica</th><th>Esito</th><th>Termine per l'offerta</th><th>Da guardare</th><th>Motivi</th></tr></thead>
   <tbody>
   {% for c in queue %}
-    <tr {% if c.route != 'automatico' %}data-state="partial"{% endif %}>
+    <tr {% if c.route != 'automatico' and not c.handled %}data-state="partial"{% endif %}>
       <td><a class="mono" href="/pratica/{{ c.id }}">{{ c.id }}</a><br><span class="small muted">{{ c.plates or '—' }}{% if c.source == 'generata' %} · <span class="tag">tuo</span>{% endif %}</span></td>
       <td>{{ m.route_chip(c.route, c.status) }}</td>
       <td>{{ m.due(c) }}</td>

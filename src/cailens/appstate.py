@@ -43,6 +43,9 @@ create table if not exists reviews (
     old_value text, new_value text, action text not null check (action in ('conferma', 'correzione')),
     reviewer text not null, at text not null);
 create index if not exists reviews_case on reviews(case_id, scope);
+create table if not exists charges (
+    case_id text not null, scope text not null default '', taken_by text not null, note text not null default '',
+    at text not null, primary key (case_id, scope));
 create table if not exists llm_calls (
     id integer primary key autoincrement, at text not null, purpose text not null, model text not null,
     input_tokens integer not null, output_tokens integer not null, ms integer not null, ok integer not null);
@@ -188,9 +191,41 @@ class AppState:
             rows = con.execute("select * from reviews where case_id=? and scope=? order by id", [case_id, scope]).fetchall()
         return {r["field"]: dict(r) for r in rows}  # the last word on each field wins
 
+    def clear_review(self, *, case_id: str, scope: str, field: str) -> int:
+        """Undo: drop this reviewer's corrections on one field so it reverts to what the agents read.
+
+        A person's own correction can be taken back (the road back); the agents' reading is never
+        touched, so removing the review simply lets the machine reading show through again.
+        """
+        with self.db() as con:
+            cur = con.execute("delete from reviews where case_id=? and scope=? and field=?", [case_id, scope, field])
+            return cur.rowcount
+
     def all_reviews(self, scope: str) -> list[dict[str, Any]]:
         with self.db() as con:
             return [dict(r) for r in con.execute("select * from reviews where scope=? order by id", [scope]).fetchall()]
+
+    # --- taking a case in charge (the liquidator's terminal decision) --------------------------
+    def take_charge(self, *, case_id: str, scope: str, taken_by: str, note: str = "") -> None:
+        """Record that the liquidator takes this case in hand off the automatic track.
+
+        For cases the rules keep in review on their own (injured people needing medical papers, an
+        error no field correction can clear): the person closes the loop by taking it in charge, so the
+        case leaves the active queue. It stays fully reviewable and the decision can be taken back.
+        """
+        with self.db() as con:
+            con.execute("insert or replace into charges (case_id, scope, taken_by, note, at) values (?,?,?,?,?)",
+                        [case_id, scope, taken_by, note, _stamp()])
+
+    def charge_of(self, case_id: str, scope: str) -> dict[str, Any] | None:
+        with self.db() as con:
+            row = con.execute("select * from charges where case_id=? and scope=?", [case_id, scope]).fetchone()
+        return dict(row) if row else None
+
+    def clear_charge(self, *, case_id: str, scope: str) -> int:
+        """The road back: drop the take-in-charge so the case returns to the queue as it was."""
+        with self.db() as con:
+            return con.execute("delete from charges where case_id=? and scope=?", [case_id, scope]).rowcount
 
     # --- LLM call log ---------------------------------------------------------------------------
     def log_llm(self, purpose: str, model: str, input_tokens: int, output_tokens: int, ms: int, ok: bool) -> None:

@@ -19,6 +19,18 @@ from cailens.schema import Reading, Result
 
 REVIEWER = "revisore"
 MARK_FIELDS = (*form.CHECKBOX_FIELDS, *(f"{s}.firma" for s in form.SIDES))
+HANDLED = "gestita"  # terminal status once the liquidator takes the case in charge off the automatic track
+
+
+def applied_charge(eff: dict[str, Any], charge: dict[str, Any] | None) -> dict[str, Any]:
+    """Overlay a liquidator's take-in-charge on top of the computed effect, without touching routing.
+
+    The automatic route and reasons stay exactly as the rules decided them (so the measured numbers do
+    not move); only the status becomes terminal and the decision is carried for the page to show.
+    """
+    if not charge:
+        return eff
+    return {**eff, "status": HANDLED, "charge": charge}
 
 
 def disagreements(readings: dict[str, Reading]) -> list[str]:

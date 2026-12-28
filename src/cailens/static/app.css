@@ -31,6 +31,9 @@
   --ease: cubic-bezier(.2, 0, 0, 1); --t: 160ms;
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* material tooth: a near-neutral, range-compressed SVG grain (CSP img-src 'self' data:),
+     applied with background-blend-mode so it reads off the surface in either theme */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0' intercept='1'/%3E%3CfeFuncR type='linear' slope='0.4' intercept='0.3'/%3E%3CfeFuncG type='linear' slope='0.4' intercept='0.3'/%3E%3CfeFuncB type='linear' slope='0.4' intercept='0.3'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -245,6 +248,10 @@ table { border-collapse: collapse; width: 100%; }
 .verdict h2 { margin: 0; }
 .reasons-list { margin: var(--s3) 0 0; padding-left: 18px; color: var(--text); font-size: 14.5px; }
 .reasons-list li { margin-bottom: 4px; }
+.take-charge { margin: var(--s3) 0 0; padding-top: var(--s3); border-top: 1px solid var(--line); }
+.take-charge .small { margin: var(--s2) 0 0; }
+.charged { margin: var(--s3) 0 0; padding: var(--s3); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; justify-content: space-between; }
+.charged p { margin: 0; display: flex; align-items: center; gap: var(--s2); }
 .deadline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s5); align-items: center; }
 .deadline .days { font: 650 3rem/1 var(--sans); letter-spacing: -0.04em; color: var(--accent); }
 .deadline .days small { display: block; font: 500 12px var(--mono); color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-top: 6px; }
@@ -305,3 +312,64 @@ b, strong, .stat .v, .proof .row b, .deadline .days, .due b, .num { font-variant
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media print { .top, .foot, .fix, .filters { display: none; } .viewer { position: static; box-shadow: none; } }
+
+/* ── correction controls and the «da controllare» checklist ──────────────────────────────────── */
+.due.calm b { color: var(--text); font-weight: 600; }
+.fixbox { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.fixbox .back { width: 100%; margin: 0 0 2px; }
+.btn.sm.chosen { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.sm.undo { color: var(--muted); }
+.btn.sm.undo:hover { color: var(--bad); border-color: var(--bad); }
+
+.toact { border: 1px solid var(--line); border-left: 3px solid var(--look); background: var(--surface); box-shadow: var(--sh-1); }
+.toact > h2 { display: flex; align-items: center; gap: var(--s2); }
+.toact.clear { border-left-color: var(--accent); }
+.toact ol { list-style: none; margin: var(--s3) 0 0; padding: 0; }
+.toact li { padding: var(--s3) 0; border-top: 1px dashed var(--line); }
+.toact li:first-child { border-top: none; }
+.toact .fname { display: flex; justify-content: space-between; gap: var(--s3); align-items: baseline; flex-wrap: wrap; }
+.toact .fname b { font: 550 14.5px var(--sans); }
+.toact .read { color: var(--muted); font-size: 13px; }
+.toact .read .mono { color: var(--text); }
+.toact .done .fname b::before { content: "✓ "; color: var(--accent); }
+
+/* ── first screen: one number that leads to the work ─────────────────────────────────────────── */
+.deskhero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: var(--s7); align-items: center; }
+.deskhero .who { color: var(--muted); font-size: clamp(1.05rem, 0.9rem + 0.6vw, 1.3rem); line-height: 1.5; max-width: 34ch; margin: var(--s4) 0 var(--s5); }
+.bignum { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--sh-2); padding: var(--s6); text-align: left; }
+.bignum .n { font: 600 clamp(3.2rem, 2rem + 6vw, 5.2rem)/0.95 var(--sans); letter-spacing: -0.04em; display: block; color: var(--look); }
+.bignum .n.calm { color: var(--accent); }
+.bignum .cap { display: block; font-size: 1.05rem; color: var(--text); margin-top: var(--s2); }
+.bignum .sub { display: block; color: var(--muted); font-size: 14px; margin-top: var(--s2); }
+.bignum .actions { margin-top: var(--s5); }
+@media (max-width: 960px) { .deskhero { grid-template-columns: 1fr; } }
+
+/* ── craft lift 2026-12-28: motif consistency + surface material ─────────────────────────────── */
+/* (1) Registration marks were defined on .reg but silently overridden by the later, equal-specificity
+   `background` on .card / .bignum, so the motif rendered on no verdict card. This combined-class
+   rule (higher specificity, placed after every target) makes the four corners render wherever .reg
+   is applied — the home proof (.bignum), the case verdict, the login and the generator (DESIGN.md §2).
+   Pure background: no box-model, state, focus or layout change. */
+.card.reg, .bignum.reg {
+  --m: color-mix(in oklch, var(--accent) 70%, transparent);
+  background:
+    linear-gradient(var(--m), var(--m)) top left / 14px 2px no-repeat,
+    linear-gradient(var(--m), var(--m)) top left / 2px 14px no-repeat,
+    linear-gradient(var(--m), var(--m)) top right / 14px 2px no-repeat,
+    linear-gradient(var(--m), var(--m)) top right / 2px 14px no-repeat,
+    linear-gradient(var(--m), var(--m)) bottom left / 14px 2px no-repeat,
+    linear-gradient(var(--m), var(--m)) bottom left / 2px 14px no-repeat,
+    linear-gradient(var(--m), var(--m)) bottom right / 14px 2px no-repeat,
+    linear-gradient(var(--m), var(--m)) bottom right / 2px 14px no-repeat,
+    var(--surface);
+  background-blend-mode: normal;
+}
+
+/* (2) Large flat fills were dead-flat (bands / digital emptiness). The compressed grain rides the
+   surface via soft-light, so it lifts off the backdrop in both themes and is visible only A/B —
+   paper tooth, not texture-decor. Verdict cards (.reg) keep their corner marks as the material
+   signal instead, so the two treatments never fight on the same surface. */
+.card, .bignum, .stat, .proof, .table, .pipeline li, .toact {
+  background-image: var(--grain);
+  background-blend-mode: soft-light;
+}

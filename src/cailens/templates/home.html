@@ -1,37 +1,20 @@
 {% extends "base.html" %}
 {% block content %}
-{% set hold = results.get('holdout-llm-100') %}
-{% set cvh = results.get('holdout-cv-100') %}
-{% set base = results.get('baseline-dev-40') %}
-<section class="hero">
+{% set rivedere = cases - auto %}
+<section class="deskhero">
   <div>
-    <p class="eyebrow">Constatazione amichevole · art. 148 CAP</p>
-    <h1>Legge il modulo CAI e dice cosa non ha letto con certezza.</h1>
-    <p class="lead">Croci e firme le misurano i pixel, la scrittura a mano la legge un modello, le regole e i termini sono codice. Ogni campo arriva con la sua affidabilità; quello che è incerto va a una persona, insieme al motivo e al termine per l'offerta.</p>
+    <p class="eyebrow">Banco del liquidatore · sinistri RCA</p>
+    <h1>{% if rivedere %}Hai {{ rivedere }} {{ 'pratica' if rivedere == 1 else 'pratiche' }} da rivedere.{% else %}Nessuna pratica da rivedere.{% endif %}</h1>
+    <p class="who">Questo strumento legge il modulo CAI compilato a mano, apre le pratiche in cui non è sicuro, ti fa controllare quei campi e chiude la verifica: allora il termine dell'art. 148 e l'instradamento si ricalcolano.</p>
     <div class="actions">
-      <a class="btn primary" href="/coda">{{ m.icon('tasks') }} Apri la coda · {{ cases }} pratiche</a>
-      <a class="btn ghost" href="/genera">{{ m.icon('scan') }} Genera un caso</a>
+      <a class="btn primary" href="/coda">{{ m.icon('tasks') }} Apri la coda</a>
     </div>
   </div>
-  <aside class="proof reg" aria-label="Risultati misurati">
-    <p class="eyebrow">Misurato sul set di prova (holdout)</p>
-    {% set h = hold.summary if hold else (cvh.summary if cvh else none) %}
-    {% if h %}
-    <div class="row"><span>Croci lette sbagliate senza avviso</span><b>{{ h.checkbox.marked_read_no + h.checkbox.empty_read_si }} su {{ h.checkbox.marked + h.checkbox.empty }}</b></div>
-    <div class="row"><span>Croci annullate mandate a una persona</span><b>{{ h.checkbox.scratched_sent_to_review_pct | pct0 }}</b></div>
-    <div class="row"><span>Termine art. 148 esatto, mai oltre il dovuto</span><b>{{ h.deadline.correct_pct | pct0 }}</b></div>
-    {% if hold %}
-    <div class="row"><span>Scrittura a mano trascritta esatta</span><b>{{ h.text.exact_pct | pct0 }}</b></div>
-    <div class="row"><span>Pratiche passate senza revisione</span><b>{{ h.routing.automatico_pct | pct0 }}</b></div>
-    <div class="row"><span>…di queste, con un campo chiave sbagliato</span><b>{{ h.routing.automatico_with_wrong_key_field }} su {{ h.routing.automatico }}</b></div>
-    {% endif %}
-    {{ m.hchart([('Caselle', 100 - ((h.checkbox.marked_read_no + h.checkbox.empty_read_si) * 100 / (h.checkbox.marked + h.checkbox.empty)) | round(1), 's-ok'),
-                 ('Firme', ((h.signature.get('si->si', 0) + h.signature.get('no->no', 0)) * 100 / (h.documents * 2)) | round(1), 's-ok'),
-                 ('Termine art. 148', h.deadline.correct_pct, 's-ok'),
-                 ('Scrittura a mano', h.text.exact_pct, 's-look'),
-                 ('Grafico', h.scenario_pct, 's-look')], 100, '%', 130, 440, 'Letture esatte per tipo sul set di prova') }}
-    <p class="small muted">{{ h.documents }} moduli sintetici, mai visti in fase di taratura, con foto più difficili e due grafie nuove. <a href="/qualita">Tutti i numeri</a></p>
-    {% else %}<p class="muted">Valutazioni non ancora eseguite.</p>{% endif %}
+  <aside class="bignum reg" aria-label="Pratiche in attesa">
+    <span class="n {{ 'calm' if not rivedere }}">{{ rivedere }}</span>
+    <span class="cap">{{ 'pratiche da rivedere' if rivedere != 1 else 'pratica da rivedere' }}</span>
+    <span class="sub">su {{ cases }} in coda · {{ auto }} pronte senza revisione</span>
+    <div class="actions"><a class="btn primary" href="/coda">Vai alle pratiche</a></div>
   </aside>
 </section>
 
@@ -52,20 +35,16 @@
 
 <section class="section grid2">
   <div class="card">
-    <h2>{{ m.icon('flask') }} Perché ibrido</h2>
-    {% if base %}{% set b = base.comparison %}
-    <p>Sugli stessi {{ base.n }} moduli, un'unica chiamata al modello su tutta la pagina ha sbagliato <b>{{ b.solo_modello.box_wrong }}</b> caselle su {{ b.solo_modello.boxes }} e <b>{{ b.solo_modello.signature_wrong }}</b> firme; la pipeline ibrida <b>{{ b.ibrido.box_wrong }}</b> e <b>{{ b.ibrido.signature_wrong }}</b>.</p>
-    <p class="muted small">Costo per modulo: {{ b.ibrido.usd_per_doc }} $ ibrido, {{ b.solo_modello.usd_per_doc }} $ solo modello.</p>
-    {% else %}
-    <p>I modelli visivi sono deboli proprio sulle caselle: nel benchmark pubblico CheckboxQA (2025) il migliore arriva a 83 su 100, una persona a 97,5. Qui le croci le conta il codice, e il confronto con il «solo modello» è nella pagina Qualità.</p>
-    {% endif %}
-  </div>
-  <div class="card">
     <h2>{{ m.icon('alert') }} Da rivedere adesso</h2>
     {% if urgent %}
     <ul class="issues">{% for c in urgent %}<li><a href="/pratica/{{ c.id }}" class="mono">{{ c.id }}</a> {{ m.due(c) }}</li>{% endfor %}</ul>
     {% else %}<p class="muted">Nessuna pratica in attesa.</p>{% endif %}
     <p class="small muted">{{ auto }} pratiche su {{ cases }} sono passate senza revisione.</p>
+  </div>
+  <div class="card">
+    <h2>{{ m.icon('flask') }} Quanto è affidabile</h2>
+    <p>Croci e firme le misurano i pixel, la scrittura la legge un modello, le regole e i termini sono codice: ogni numero è stato misurato su moduli sintetici con verità nota.</p>
+    <p><a class="btn ghost" href="/qualita">{{ m.icon('search') }} Vedi la qualità misurata</a></p>
   </div>
 </section>
 {% endblock %}

@@ -164,3 +164,114 @@ def test_queue_filters(app):
     client, _ = app
     assert client.get("/coda?filtro=automatico").status_code == 200
     assert client.get("/coda?filtro=Firme da verificare").status_code == 200
+
+
+def _fix(fid, value="X", agent="handwriting"):
+    from cailens.schema import Reading
+    m = web.templates.env.get_template("_macros.html").module
+    r = Reading(field=fid, value=value, confidence=0.4, agent=agent)
+    return str(m.fieldfix("c1", fid, r, "tok", value))
+
+
+def test_text_field_takes_a_typed_value_not_a_choice(app):
+    # the bug: ".c" in the id turned text fields (cf, cognome, compagnia, cond_*) into Sì/No buttons,
+    # so pressing "Sì" wrote "SI" over the read codice fiscale. A text field must get a text input.
+    cf = _fix("A.cf", "MRCDVD66H16F839A")
+    assert 'type="text"' in cf and "Barrata" not in cf and ">Sì<" not in cf and 'value="si"' not in cf
+    assert 'value="MRCDVD66H16F839A"' in cf  # the read value is kept as a draft, not lost
+    for fid in ("A.cognome", "A.compagnia", "A.cond_cognome", "A.cond_nome", "B.cf", "B.cond_nome"):
+        out = _fix(fid)
+        assert 'type="text"' in out and "Barrata" not in out, fid
+
+
+def test_checkbox_and_signature_still_render_a_choice(app):
+    box = _fix("A.c15", "incerto", agent="checkbox")
+    assert "Barrata" in box and "Vuota" in box and 'type="text"' not in box
+    sig = _fix("A.firma", "incerto", agent="signature")
+    assert "Firmata" in sig and "Assente" in sig and 'type="text"' not in sig
+
+
+def test_text_correction_saves_value_and_can_be_undone(app):
+    client, state = app
+    csrf = login(client)
+    cid = state.cases("")[0]["case_id"]
+    machine = client.get(f"/api/pratica/{cid}").json()["fields"]["A.targa"]["value"]
+    r = client.post(f"/pratica/{cid}/campo", data={"field": "A.targa", "action": "correggi",
+                                                   "value": "AB123CD", "csrf": csrf}, follow_redirects=False)
+    assert r.status_code == 303
+    f = client.get(f"/api/pratica/{cid}").json()["fields"]["A.targa"]
+    assert f["agent"] == "revisore" and f["value"] == "AB123CD"  # the typed value, not "SI"
+    # road back: undo returns the field to what the agent read
+    r = client.post(f"/pratica/{cid}/campo", data={"field": "A.targa", "action": "annulla", "csrf": csrf},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    f2 = client.get(f"/api/pratica/{cid}").json()["fields"]["A.targa"]
+    assert f2["agent"] != "revisore" and f2["value"] == machine
+
+
+def test_checkbox_correction_recomputes_and_undoes(app):
+    client, state = app
+    csrf = login(client)
+    cid = state.cases("")[0]["case_id"]
+    assert client.post(f"/pratica/{cid}/campo", data={"field": "A.c01", "action": "correggi", "value": "si",
+                                                      "csrf": csrf}, follow_redirects=False).status_code == 303
+    f = client.get(f"/api/pratica/{cid}").json()["fields"]["A.c01"]
+    assert f["agent"] == "revisore" and f["value"] == "si"
+    client.post(f"/pratica/{cid}/campo", data={"field": "A.c01", "action": "annulla", "csrf": csrf})
+    assert client.get(f"/api/pratica/{cid}").json()["fields"]["A.c01"]["agent"] != "revisore"
+
+
+def test_applied_charge_overlays_status_without_touching_route():
+    from cailens import review
+    base = {"status": "in_revisione", "route": "revisione", "reasons": ["Ci sono feriti..."]}
+    assert review.applied_charge(base, None) == base  # no charge: unchanged
+    out = review.applied_charge(base, {"taken_by": "liquidatore", "at": "2026-12-28T10:00:00"})
+    assert out["status"] == "gestita" and out["route"] == "revisione"  # route left exactly as the rules decided
+    assert out["reasons"] == base["reasons"] and out["charge"]["taken_by"] == "liquidatore"
+    assert base["status"] == "in_revisione"  # the input is not mutated
+
+
+def test_charge_store_round_trip(app):
+    _client, state = app
+    cid = state.cases("")[0]["case_id"]
+    assert state.charge_of(cid, "") is None
+    state.take_charge(case_id=cid, scope="", taken_by="liquidatore", note="feriti")
+    c = state.charge_of(cid, "")
+    assert c["taken_by"] == "liquidatore" and c["note"] == "feriti" and c["at"]
+    assert state.clear_charge(case_id=cid, scope="") == 1 and state.charge_of(cid, "") is None
+
+
+def test_a_case_stuck_in_review_can_be_taken_in_charge_and_given_back(app):
+    # the deadlock: a case with injured people routes to "revisione" on its own and no field correction
+    # can clear it ("Ci sono feriti: ... gestione da parte di un liquidatore"), so without a way to take
+    # it in charge it would sit in the queue forever. The liquidator must be able to close the loop.
+    client, _state = app
+    csrf = login(client)
+    r = client.post("/genera", data={"csrf": csrf, "scenario": "incrocio", "feriti": "si"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    cid = r.headers["location"].rsplit("/", 1)[1]
+    api = client.get(f"/api/pratica/{cid}").json()
+    assert api["route"] == "revisione" and api["status"] != "gestita"
+    assert any("feriti" in x.lower() for x in api["reasons"])  # the reason no field can clear
+    assert "Prendi in carico" in client.get(f"/pratica/{cid}").text
+
+    # login + csrf are required, bad action refused
+    assert "/accesso" in TestClient(client.app).post(
+        f"/pratica/{cid}/gestione", data={"action": "prendi"}, follow_redirects=False).headers["location"]
+    assert client.post(f"/pratica/{cid}/gestione", data={"action": "prendi", "csrf": "no"}).status_code == 403
+    assert client.post(f"/pratica/{cid}/gestione", data={"action": "boh", "csrf": csrf}).status_code == 422
+
+    # take it in charge -> terminal status, off the urgent list, with the road back shown
+    assert client.post(f"/pratica/{cid}/gestione", data={"action": "prendi", "csrf": csrf},
+                       follow_redirects=False).status_code == 303
+    assert client.get(f"/api/pratica/{cid}").json()["status"] == "gestita"
+    page = client.get(f"/pratica/{cid}").text
+    assert "Presa in carico da" in page and "Rimetti in coda" in page and "Prendi in carico" not in page
+    assert "presa in carico" in client.get("/coda").text  # the queue shows its new state
+
+    # the road back: give it to the queue again
+    assert client.post(f"/pratica/{cid}/gestione", data={"action": "annulla", "csrf": csrf},
+                       follow_redirects=False).status_code == 303
+    assert client.get(f"/api/pratica/{cid}").json()["status"] != "gestita"
+    assert "Prendi in carico" in client.get(f"/pratica/{cid}").text

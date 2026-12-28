@@ -11,19 +11,52 @@
 {%- endmacro %}
 
 {% macro route_chip(route, status='') -%}
-{%- if status == 'pronta' -%}<span class="chip done">{{ icon('approve') }} pronta dopo revisione</span>
+{%- if status == 'gestita' -%}<span class="chip done">{{ icon('approve') }} presa in carico</span>
+{%- elif status == 'pronta' -%}<span class="chip done">{{ icon('approve') }} pronta dopo revisione</span>
 {%- elif route == 'automatico' -%}<span class="chip auto">{{ icon('check') }} automatico</span>
 {%- else -%}<span class="chip look">{{ icon('alert') }} da rivedere</span>{%- endif -%}
 {%- endmacro %}
 
+{# term for the offer, coloured by real urgency: red only when it truly burns (overdue or ≤2 giorni),
+   amber when near (≤10), neutral when there is room #}
 {% macro due(c) -%}
 {%- if c.left is none -%}<span class="muted">—</span>
 {%- else -%}
-<span class="due {{ 'late' if c.left < 0 else ('soon' if c.left <= 7 else '') }}">
-  <b>{% if c.left < 0 %}scaduto da {{ -c.left }} g{% else %}{{ c.left }} giorni{% endif %}</b>
+{%- set cls = 'late' if c.left <= 2 else ('soon' if c.left <= 10 else 'calm') -%}
+<span class="due {{ cls }}">
+  <b>{% if c.left < 0 %}scaduto da {{ -c.left }} g{% elif c.left == 0 %}scade oggi{% else %}fra {{ c.left }} giorni{% endif %}</b>
   <span class="small muted">{{ c.due | itdate }} · art. 148, {{ c.days }} g{% if c.provisional %} · provvisorio{% endif %}</span>
 </span>
 {%- endif -%}
+{%- endmacro %}
+
+{# one field's correction controls: a typed value for text/digit, a two-way choice for a box or a
+   signature; the kind comes from field_kind (never guessed from the id). The machine reading is kept
+   as a draft, and a corrected field can be taken back (annulla) - the road back. #}
+{% macro fieldfix(case_id, fid, r, csrf, original=none) -%}
+{%- set kind = field_kind(fid) -%}
+{%- set reviewed = (r.agent == 'revisore') -%}
+<div class="fixbox">
+  {%- if reviewed %}<p class="small muted back">Letto dal sistema: <b class="mono">{{ show_value(fid, original) }}</b> → corretto in <b class="mono">{{ show_value(fid, r.value) }}</b></p>{% endif -%}
+  {%- if kind in ('checkbox', 'signature') -%}
+    {%- set yes = 'Firmata' if kind == 'signature' else 'Barrata' -%}
+    {%- set no = 'Assente' if kind == 'signature' else 'Vuota' -%}
+    <form method="post" action="/pratica/{{ case_id }}/campo" class="fix">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="{{ fid }}"><input type="hidden" name="value" value="si">
+      <button class="btn ghost sm{{ ' chosen' if r.value == 'si' }}" name="action" value="correggi">{{ yes }}</button></form>
+    <form method="post" action="/pratica/{{ case_id }}/campo" class="fix">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="{{ fid }}"><input type="hidden" name="value" value="no">
+      <button class="btn ghost sm{{ ' chosen' if r.value == 'no' }}" name="action" value="correggi">{{ no }}</button></form>
+  {%- else -%}
+    <form method="post" action="/pratica/{{ case_id }}/campo" class="fix">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="{{ fid }}">
+      <input type="text" name="value" value="{{ r.value if r.value and r.value != 'incerto' else '' }}" maxlength="120" aria-label="Valore corretto per {{ fid | label }}" placeholder="{{ 'lettura incerta' if not r.value or r.value == 'incerto' else '' }}">
+      <button class="btn ghost sm" name="action" value="correggi">Salva</button>
+      {%- if r.value and r.value != 'incerto' and not reviewed %}<button class="btn ghost sm" name="action" value="conferma">Confermo</button>{% endif -%}
+    </form>
+  {%- endif -%}
+  {%- if reviewed %}<form method="post" action="/pratica/{{ case_id }}/campo" class="fix"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="field" value="{{ fid }}"><button class="btn ghost sm undo" name="action" value="annulla">Annulla</button></form>{% endif -%}
+</div>
 {%- endmacro %}
 
 {# horizontal bar as SVG (the CSP allows no inline style) #}

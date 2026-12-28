@@ -57,7 +57,8 @@ FIELD_GROUPS = (
 )
 STATE_LABEL = {"si": "barrata", "no": "vuota", "incerto": "incerta"}
 STATUS_LABEL = {"automatica": "Pronta, senza revisione", "pronta": "Pronta dopo revisione",
-                "da_rivedere": "Da rivedere", "in_revisione": "In revisione", "da_leggere": "Non letta"}
+                "da_rivedere": "Da rivedere", "in_revisione": "In revisione", "da_leggere": "Non letta",
+                "gestita": "Presa in carico dal liquidatore"}
 STEP_LABEL = {"registrar": "Allineamento", "checkbox": "Caselle", "signature": "Firme", "handwriting": "Scrittura",
               "sketch": "Grafico", "verifier": "Seconda lettura", "regole": "Regole e termine",
               "baseline": "Solo modello"}
@@ -80,8 +81,20 @@ def show_value(fid: str, value: str | None) -> str:
     return value.replace("_", " ")
 
 
+def field_kind(fid: str) -> str:
+    """The kind of a field (text, checkbox, signature, digit, impact, sketch) - how it is corrected.
+
+    This is the single source of truth for «does this field take a value typed by hand or a two-way
+    choice». The template must never guess it from the id: a text field like ``A.cf`` or ``A.cognome``
+    contains «.c» yet is typed, not a checkbox.
+    """
+    f = form.fields().get(fid)
+    return f.kind if f is not None else "text"
+
+
 templates.env.filters["label"] = field_label
 templates.env.globals["show_value"] = show_value
+templates.env.globals["field_kind"] = field_kind
 templates.env.globals["STEP_LABEL"] = STEP_LABEL
 templates.env.globals["STATUS_LABEL"] = STATUS_LABEL
 
@@ -247,6 +260,7 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(404, "Pratica non trovata")
         res = Result.model_validate(row["result"])
         eff = review.effective(res, st.reviews(case_id, scope), date.fromisoformat(row["received_on"]))
+        eff = review.applied_charge(eff, st.charge_of(case_id, scope))
         return row, res, eff
 
     def queue(request: Request) -> list[dict[str, Any]]:
@@ -256,17 +270,21 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
         for row in st.cases(scope):
             res = Result.model_validate(row["result"])
             eff = review.effective(res, st.reviews(row["case_id"], scope), date.fromisoformat(row["received_on"]))
+            handled = st.charge_of(row["case_id"], scope) is not None
+            eff = review.applied_charge(eff, st.charge_of(row["case_id"], scope)) if handled else eff
             due = eff["deadline"].due
             out.append({
                 "id": row["case_id"], "source": row["source"], "received": row["received_on"],
-                "route": eff["route"], "status": eff["status"], "reasons": eff["reasons"],
+                "route": eff["route"], "status": eff["status"], "reasons": eff["reasons"], "handled": handled,
                 "kinds": sorted({monitor.kind_of(r)[0] for r in eff["reasons"]}),
                 "days": eff["deadline"].days, "due": due, "left": (due - today).days if due else None,
-                "provisional": eff["deadline"].provisional, "to_look": len(review.needs_look(res, eff)),
+                "provisional": eff["deadline"].provisional,
+                "to_look": 0 if handled else len(review.needs_look(res, eff)),
                 "plates": " · ".join(v for v in (res.readings.get("A.targa") and res.readings["A.targa"].value,
                                                   res.readings.get("B.targa") and res.readings["B.targa"].value) if v),
             })
-        out.sort(key=lambda c: (c["route"] == "automatico", c["left"] if c["left"] is not None else 9999))
+        # off the active track sink to the bottom: automatic first, then cases the liquidator took in charge
+        out.sort(key=lambda c: (c["route"] == "automatico" or c["handled"], c["left"] if c["left"] is not None else 9999))
         return out
 
     @app.get("/health")
@@ -278,7 +296,7 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
         q = queue(request)
         return page(request, "home.html", results=results, cases=len(q),
                     auto=sum(c["route"] == "automatico" for c in q),
-                    urgent=[c for c in q if c["route"] != "automatico"][:3])
+                    urgent=[c for c in q if c["route"] != "automatico" and not c["handled"]][:3])
 
     @app.get("/coda", response_class=HTMLResponse)
     def coda(request: Request, filtro: str = "") -> HTMLResponse:
@@ -326,7 +344,9 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
                 if not same(fid, want, got) and got != "incerto":
                     truth_diff.append({"field": fid, "want": want, "got": got})
         has_page = (images_dir() / f"{case_id}-pagina.jpg").exists()
-        return page(request, "case.html", row=row, res=res, eff=eff, look=look, boxes=boxes, groups=FIELD_GROUPS,
+        reviewed = [fid for fid, r in eff["readings"].items() if r.agent == review.REVIEWER]
+        return page(request, "case.html", row=row, res=res, eff=eff, look=look, reviewed=reviewed,
+                    boxes=boxes, groups=FIELD_GROUPS, charge=eff.get("charge"),
                     truth_diff=truth_diff, W=form.W, H=form.H, has_page=has_page,
                     csrf=(user_of(request) or {}).get("csrf"), cost=sum(s.cost_usd for s in res.steps))
 
@@ -353,6 +373,9 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
         f = form.fields().get(field)
         if field not in eff["readings"] and f is None:
             raise HTTPException(422, "Campo sconosciuto")
+        if action == "annulla":
+            st.clear_review(case_id=case_id, scope=scope_of(request), field=field)
+            return RedirectResponse(f"/pratica/{case_id}#campi", status_code=303)
         old = eff["readings"][field].value if field in eff["readings"] else None
         if action == "conferma":
             new = old
@@ -369,6 +392,24 @@ def create_app(state: AppState | None = None, seed: bool = True) -> FastAPI:
         st.record_review(case_id=case_id, scope=scope_of(request), field=field, old=old, new=new,
                          action="conferma" if action == "conferma" else "correzione", reviewer=user["username"])
         return RedirectResponse(f"/pratica/{case_id}#campi", status_code=303)
+
+    @app.post("/pratica/{case_id}/gestione")
+    def gestione(request: Request, case_id: str, action: str = Form(...), csrf: str = Form("")) -> Response:
+        """Take a case in charge off the automatic track, or give it back to the queue."""
+        user = user_of(request)
+        if user is None:
+            return RedirectResponse(f"/accesso?next=/pratica/{case_id}", status_code=303)
+        if not csrf_ok(user, csrf):
+            raise HTTPException(403, "Token CSRF non valido")
+        load(case_id, request)  # 404 / scope check
+        scope = scope_of(request)
+        if action == "prendi":
+            st.take_charge(case_id=case_id, scope=scope, taken_by=user["username"])
+        elif action == "annulla":
+            st.clear_charge(case_id=case_id, scope=scope)
+        else:
+            raise HTTPException(422, "Azione non valida")
+        return RedirectResponse(f"/pratica/{case_id}", status_code=303)
 
     @app.get("/genera", response_class=HTMLResponse)
     def genera_form(request: Request) -> HTMLResponse:
