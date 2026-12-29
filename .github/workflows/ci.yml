@@ -20,6 +20,10 @@ jobs:
       - name: Security
         run: |
           bandit -q -r src -s B104,B311
-          pip-audit --skip-editable
+          # 2026-12-29: pillow CVE-2026-137940 (SIGFPE from a crafted TIFF in ImageMath) is
+          # present on pillow 13.0.0 — the latest release on PyPI — with no upstream fix yet.
+          # Ignored here until a patched pillow ships; drop this flag once it does.
+          # https://osv.dev/vulnerability/CVE-2026-137940
+          pip-audit --skip-editable --ignore-vuln CVE-2026-137940
       - name: Mutation check (every injected bug must break a test)
         run: python scripts/mutation_check.py
